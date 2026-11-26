@@ -801,6 +801,16 @@ class ExamenWorkspaceView(QWidget):
 
         botones_reporte = QHBoxLayout()
         botones_reporte.setSpacing(10)
+        self.cmb_filtro_reporte = QComboBox()
+        self.cmb_filtro_reporte.setObjectName("comboDlg")
+        self.cmb_filtro_reporte.setMinimumHeight(44)
+        self.cmb_filtro_reporte.setMinimumWidth(190)
+        self.cmb_filtro_reporte.addItem("Todos los postulantes", "todos")
+        self.cmb_filtro_reporte.addItem("Solo asistentes", "asistentes")
+        self.cmb_filtro_reporte.addItem("Solo ausentes", "ausentes")
+        self.cmb_filtro_reporte.setToolTip(
+            "Filtro que se aplicará al reporte de Excel o PDF"
+        )
         self.btn_reporte_excel = self._boton(
             "Generar reporte en Excel", "excel", "reporte"
         )
@@ -811,6 +821,7 @@ class ExamenWorkspaceView(QWidget):
         )
         self.btn_reporte_pdf.setMinimumWidth(190)
         self.btn_reporte_pdf.clicked.connect(self.exportar_reporte_pdf)
+        botones_reporte.addWidget(self.cmb_filtro_reporte)
         botones_reporte.addWidget(self.btn_reporte_excel)
         botones_reporte.addWidget(self.btn_reporte_pdf)
         fila.addLayout(botones_reporte)
@@ -990,13 +1001,31 @@ class ExamenWorkspaceView(QWidget):
             respuesta = requests.get(
                 f"{self.api_base_url}/examenes/{id_examen}/postulantes",
                 headers=self.get_auth_headers(),
-                timeout=5
+                timeout=30
             )
             if respuesta.status_code == 200:
                 self.postulantes_examen = respuesta.json()
                 self.filtrar_postulantes(self.txt_buscar.text())
-        except requests.RequestException:
+            else:
+                self.postulantes_examen = []
+                self.filtrar_postulantes("")
+                try:
+                    detalle = respuesta.json().get("detail")
+                except ValueError:
+                    detalle = None
+                QMessageBox.warning(
+                    self,
+                    "Postulantes",
+                    detalle or f"No se pudo cargar la lista (HTTP {respuesta.status_code})."
+                )
+        except requests.RequestException as error:
             self.postulantes_examen = []
+            self.filtrar_postulantes("")
+            QMessageBox.warning(
+                self,
+                "Postulantes",
+                f"No se pudo cargar la lista de postulantes: {error}"
+            )
 
     def inscribir_manual(self):
         datos = {}
@@ -1590,15 +1619,16 @@ class ExamenWorkspaceView(QWidget):
 
     def _exportar_reporte(self, formato):
         id_examen = self.examen.get("id_examen")
+        filtro_reporte = self.cmb_filtro_reporte.currentData() or "todos"
         es_pdf = formato == "pdf"
         extension = ".pdf" if es_pdf else ".xlsx"
         titulo = "Guardar reporte en PDF" if es_pdf else "Guardar reporte en Excel"
-        filtro = "PDF (*.pdf)" if es_pdf else "Excel (*.xlsx)"
+        filtro_archivo = "PDF (*.pdf)" if es_pdf else "Excel (*.xlsx)"
         destino, _ = QFileDialog.getSaveFileName(
             self,
             titulo,
-            f"reporte_examen_{id_examen}{extension}",
-            filtro,
+            f"reporte_examen_{id_examen}_{filtro_reporte}{extension}",
+            filtro_archivo,
         )
         if not destino:
             return
@@ -1608,7 +1638,8 @@ class ExamenWorkspaceView(QWidget):
             respuesta = requests.get(
                 f"{self.api_base_url}/reportes/examen/{id_examen}/{formato}",
                 headers=self.get_auth_headers(),
-                timeout=15
+                params={"filtro": filtro_reporte},
+                timeout=60
             )
             if respuesta.status_code != 200:
                 QMessageBox.warning(self, "Reporte", "No se pudo generar el reporte.")

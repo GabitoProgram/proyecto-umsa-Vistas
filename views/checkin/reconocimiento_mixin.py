@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QButtonGroup,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -625,9 +626,15 @@ ESTILOS_RECONOCIMIENTO = """
     /* Aula en naranja y asiento en azul fuerte, ambos con texto blanco */
     QFrame#tileAula    { background: #EA580C; border: none; border-radius: 14px; }
     QFrame#tileAsiento { background: #1E54B7; border: none; border-radius: 14px; }
+    QFrame#tilePiso    { background: #0F766E; border: none; border-radius: 14px; }
+    QFrame#tileBloque  { background: #7C3AED; border: none; border-radius: 14px; }
+    QFrame#tileDireccion { background: #475569; border: none; border-radius: 14px; }
     QLabel#tileEtiquetaClaro { color: rgba(255, 255, 255, 0.85); }
     QLabel#tileValorAula     { color: #FFFFFF; font-size: 26px; font-weight: 800; }
     QLabel#tileValorAsiento  { color: #FFFFFF; font-size: 42px; font-weight: 800; }
+    QLabel#tileValorPiso     { color: #FFFFFF; font-size: 26px; font-weight: 800; }
+    QLabel#tileValorBloque   { color: #FFFFFF; font-size: 26px; font-weight: 800; }
+    QLabel#tileValorDireccion { color: #FFFFFF; font-size: 16px; font-weight: 800; }
 
     /* Bloque del postulante y dirección del bloque */
     QFrame#ubicacionFicha {
@@ -930,9 +937,13 @@ class ReconocimientoMixin:
         hora = data.get("hora_ingreso") or data.get("fecha_hora")
         self.lbl_ficha_hora.setText(_formatear_hora(hora) if hora else "—")
 
+        piso = str(data.get("piso") or "")
         bloque = str(data.get("bloque") or "")
         direccion = str(data.get("direccion_bloque") or "")
-        self.bloque_ubicacion_ficha.setVisible(aceptado and bool(bloque or direccion))
+        self.bloque_ubicacion_ficha.setVisible(
+            aceptado and bool(piso or bloque or direccion)
+        )
+        self.lbl_ficha_piso.setText(piso or "—")
         self.lbl_ficha_bloque.setText(bloque or "Sin bloque")
         self.lbl_ficha_direccion.setText(direccion or "Sin dirección registrada")
 
@@ -986,7 +997,8 @@ class ReconocimientoMixin:
 
     # ══════════════════════ INTERFAZ ══════════════════════
     def _crear_tile_ficha(self, etiqueta, variante="tile"):
-        """Casilla de dato de la ficha. ``variante``: tile, tileAula o tileAsiento.
+        """Casilla de dato de la ficha. ``variante``: tile, tileAula, tileAsiento,
+        tilePiso, tileBloque o tileDireccion.
 
         Tiene nombre propio porque esta clase se mezcla con MarcacionMixin,
         que también define ``_crear_tile`` y lo tapaba.
@@ -996,13 +1008,21 @@ class ReconocimientoMixin:
         lay = QVBoxLayout(marco)
         lay.setContentsMargins(14, 10, 14, 10)
         lay.setSpacing(2)
-        claro = variante in ("tileAula", "tileAsiento")
+        claro = variante in (
+            "tileAula", "tileAsiento", "tilePiso", "tileBloque", "tileDireccion",
+        )
         lbl_etiqueta = QLabel(etiqueta)
         lbl_etiqueta.setObjectName("tileEtiquetaClaro" if claro else "tileEtiqueta")
         lbl_etiqueta.setFont(_fuente_etiqueta(10, 1.5))
         lbl_etiqueta.setAlignment(Qt.AlignCenter)
         valor = QLabel("—")
-        nombre_valor = {"tileAula": "tileValorAula", "tileAsiento": "tileValorAsiento"}
+        nombre_valor = {
+            "tileAula": "tileValorAula",
+            "tileAsiento": "tileValorAsiento",
+            "tilePiso": "tileValorPiso",
+            "tileBloque": "tileValorBloque",
+            "tileDireccion": "tileValorDireccion",
+        }
         valor.setObjectName(nombre_valor.get(variante, "tileValor"))
         valor.setAlignment(Qt.AlignCenter)
         lay.addWidget(lbl_etiqueta)
@@ -1217,35 +1237,36 @@ class ReconocimientoMixin:
         lay_datos.addWidget(self.lbl_ficha_materia)
 
         self.bloque_tiles = QWidget()
-        tiles = QHBoxLayout(self.bloque_tiles)
-        tiles.setContentsMargins(0, 0, 0, 0)
-        tiles.setSpacing(10)
+        grid_datos = QGridLayout(self.bloque_tiles)
+        grid_datos.setContentsMargins(0, 0, 0, 0)
+        grid_datos.setHorizontalSpacing(10)
+        grid_datos.setVerticalSpacing(4)
+        tile_bloque, self.lbl_ficha_bloque = self._crear_tile_ficha("BLOQUE", "tileBloque")
+        tile_piso, self.lbl_ficha_piso = self._crear_tile_ficha("PISO", "tilePiso")
         tile_aula, self.lbl_ficha_aula = self._crear_tile_ficha("AULA", "tileAula")
         tile_asiento, self.lbl_ficha_asiento = self._crear_tile_ficha("ASIENTO", "tileAsiento")
         tile_hora, self.lbl_ficha_hora = self._crear_tile_ficha("INGRESO")
-        tiles.addWidget(tile_aula, 1)
-        tiles.addWidget(tile_asiento, 1)
-        tiles.addWidget(tile_hora, 1)
-        lay_datos.addWidget(self.bloque_tiles)
 
-        self.bloque_ubicacion_ficha = QFrame()
-        self.bloque_ubicacion_ficha.setObjectName("ubicacionFicha")
+        self.bloque_ubicacion_ficha = QWidget()
         lay_ubicacion = QVBoxLayout(self.bloque_ubicacion_ficha)
-        lay_ubicacion.setContentsMargins(14, 8, 14, 8)
-        lay_ubicacion.setSpacing(1)
-        etiqueta_bloque = QLabel("BLOQUE")
-        etiqueta_bloque.setObjectName("tileEtiqueta")
-        etiqueta_bloque.setFont(_fuente_etiqueta(9, 1.4))
-        self.lbl_ficha_bloque = QLabel("--")
-        self.lbl_ficha_bloque.setObjectName("ubicacionBloque")
-        self.lbl_ficha_direccion = QLabel("--")
-        self.lbl_ficha_direccion.setObjectName("ubicacionDireccion")
+        lay_ubicacion.setContentsMargins(0, 0, 0, 0)
+        lay_ubicacion.setSpacing(0)
+        tile_direccion, self.lbl_ficha_direccion = self._crear_tile_ficha(
+            "DIRECCIÓN DEL BLOQUE", "tileDireccion"
+        )
         self.lbl_ficha_direccion.setWordWrap(True)
-        lay_ubicacion.addWidget(etiqueta_bloque)
-        lay_ubicacion.addWidget(self.lbl_ficha_bloque)
-        lay_ubicacion.addWidget(self.lbl_ficha_direccion)
+        lay_ubicacion.addWidget(tile_direccion)
+
+        grid_datos.addWidget(tile_bloque, 0, 0)
+        grid_datos.addWidget(tile_piso, 0, 1)
+        grid_datos.addWidget(tile_aula, 1, 0)
+        grid_datos.addWidget(tile_asiento, 1, 1)
+        grid_datos.addWidget(self.bloque_ubicacion_ficha, 2, 0, 1, 2)
+        grid_datos.addWidget(tile_hora, 3, 0, 1, 2)
+        grid_datos.setColumnStretch(0, 1)
+        grid_datos.setColumnStretch(1, 1)
         self.bloque_ubicacion_ficha.setVisible(False)
-        lay_datos.addWidget(self.bloque_ubicacion_ficha)
+        lay_datos.addWidget(self.bloque_tiles)
 
         self.bloque_motivo = QFrame()
         self.bloque_motivo.setObjectName("motivo")

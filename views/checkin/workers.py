@@ -1,5 +1,6 @@
 import base64
 import logging
+import threading
 import time
 
 import requests
@@ -16,23 +17,33 @@ log = logging.getLogger(__name__)
 
 # Cada cuánto se pregunta al lector «¿ya hay un dedo?». Es una consulta
 # instantánea, así que la interfaz queda libre entre una y otra.
-INTERVALO_SONDEO_MS = 120
+INTERVALO_SONDEO_MS = 60
 # Cuánto trabajo de comparación se hace seguido antes de devolver el control
 # a la interfaz para que siga pintando.
 PRESUPUESTO_COMPARACION_MS = 15
+PRESUPUESTO_CARGA_MS = 20
 
 _ERROR_SIN_DEDO = "No se pudo capturar la huella"
 
 # Con cerca de 6000 plantillas el servidor también acepta este límite ampliado.
 LIMITE_PLANTILLAS = 20000
 
-# Cuántas plantillas se agregan a la base 1:N por vuelta del bucle de la UI.
-# Cargar 6000 de golpe congelaría la pantalla varios segundos.
-LOTE_CARGA_BASE_HUELLAS = 50
+# Cuántas plantillas se agregan a la base 1:N por paso interno.
+LOTE_CARGA_BASE_HUELLAS = 25
 
 # Las peticiones al servidor salen por aquí, fuera del hilo de la interfaz.
 _pool_red = QThreadPool()
 _pool_red.setMaxThreadCount(2)
+
+_local_sesion = threading.local()
+
+
+def _sesion():
+    sesion = getattr(_local_sesion, "actual", None)
+    if sesion is None:
+        sesion = requests.Session()
+        _local_sesion.actual = sesion
+    return sesion
 
 
 # ══════════════════════ UTILIDADES DE SEGUNDO PLANO ══════════════════════
@@ -161,6 +172,7 @@ class IdentificacionHuellaController:
         self._base_1n_clave = None
         self._base_1n_pos = 0
         self._base_1n_inicio = 0.0
+        self._t_match = None
 
     @property
     def activo(self):
@@ -202,7 +214,7 @@ class IdentificacionHuellaController:
             version = None
             version_disponible = False
             try:
-                respuesta_version = requests.get(
+                respuesta_version = _sesion().get(
                     url_version, params=params, headers=headers, timeout=10
                 )
                 version_disponible = True
@@ -227,7 +239,7 @@ class IdentificacionHuellaController:
                     )
                     return datos_cache, _preparar_plantillas(datos_cache)
 
-            respuesta = requests.get(url, params=params, headers=headers, timeout=30)
+            respuesta = _sesion().get(url, params=params, headers=headers, timeout=30)
             if respuesta.status_code != 200:
                 raise RuntimeError(respuesta.text or "error del servidor")
             datos = respuesta.json()
@@ -372,14 +384,21 @@ class IdentificacionHuellaController:
         QTimer.singleShot(0, self._cargar_lote_base_1n)
 
     def _cargar_lote_base_1n(self):
-        """Agrega unas pocas plantillas y devuelve el control a la interfaz."""
+        """Agrega plantillas durante un presupuesto corto y devuelve el control."""
         if not self._activo:
             return
         total = len(self._indices)
-        hasta = min(total, self._base_1n_pos + LOTE_CARGA_BASE_HUELLAS)
+        inicio = time.perf_counter()
         try:
-            self._base_1n_pos = self.lector.agregar_lote_base_huellas(
-                self._plantillas, self._indices, self._base_1n_pos, hasta)
+            while self._base_1n_pos < total:
+                hasta = min(total, self._base_1n_pos + LOTE_CARGA_BASE_HUELLAS)
+                nuevo_pos = self.lector.agregar_lote_base_huellas(
+                    self._plantillas, self._indices, self._base_1n_pos, hasta)
+                if nuevo_pos <= self._base_1n_pos:
+                    raise RuntimeError("La carga de la base 1:N no avanzó")
+                self._base_1n_pos = nuevo_pos
+                if (time.perf_counter() - inicio) * 1000 >= PRESUPUESTO_CARGA_MS:
+                    break
             if self._base_1n_pos < total:
                 self.vista._estado_identificacion(
                     f"Preparando huellas… {self._base_1n_pos}/{total}")
@@ -558,6 +577,8 @@ class IdentificacionHuellaController:
         sale en segundo plano para no congelar la pantalla.
         """
         self._activo = False
+        self._t_match = time.perf_counter()
+        self.vista._identificado_provisional(candidato)
         self._cerrar_lector()
         url = f"{self.vista.api_base_url}/marcaciones/verificar-huella"
         headers = {"X-App-Key": self.app_key}
@@ -569,10 +590,15 @@ class IdentificacionHuellaController:
         }
 
         def enviar():
-            respuesta = requests.post(
+            inicio = time.perf_counter()
+            respuesta = _sesion().post(
                 url, headers=headers, data=datos,
                 files={"file": ("huella.bin", plantilla, "application/octet-stream")},
                 timeout=15,
+            )
+            log.info(
+                "Registro de ingreso: HTTP %.0f ms",
+                (time.perf_counter() - inicio) * 1000,
             )
             try:
                 return respuesta.json()
@@ -585,6 +611,12 @@ class IdentificacionHuellaController:
 
     def _registro_listo(self, candidato, payload, error):
         self._pendiente_red = False
+        if self._t_match is not None:
+            log.info(
+                "Tiempo desde la coincidencia hasta la respuesta: %.0f ms",
+                (time.perf_counter() - self._t_match) * 1000,
+            )
+            self._t_match = None
         if self._cancelado:
             return
         if error is not None:

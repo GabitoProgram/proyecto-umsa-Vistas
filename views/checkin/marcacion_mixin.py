@@ -20,6 +20,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -45,7 +46,7 @@ log = logging.getLogger(__name__)
 # volver al panel de espera. Antes era 3,5 s, demasiado corto para leer
 # nombre, aula y asiento de un vistazo.
 TIEMPO_MOSTRAR_RESULTADO_MS = 30000
-TIEMPO_REINICIO_LECTOR_MS = 900
+TIEMPO_REINICIO_LECTOR_MS = 600
 
 # Lado de la foto cuadrada del postulante en la tarjeta de resultado.
 # Si la pantalla es pequeña, bájalo a 200 o 210.
@@ -104,6 +105,9 @@ _COLOR_TONO = {"exito": "#16A34A", "error": "#DC2626", "aviso": "#D97706"}
 _TILES_CLAROS = {
     "tileAula": ("tileEtiquetaClaro", "tileValorAula"),
     "tileAsiento": ("tileEtiquetaClaro", "tileValorAsiento"),
+    "tilePiso": ("tileEtiquetaClaro", "tileValorPiso"),
+    "tileBloque": ("tileEtiquetaClaro", "tileValorBloque"),
+    "tileDireccion": ("tileEtiquetaClaro", "tileValorDireccion"),
 }
 
 
@@ -427,17 +431,22 @@ ESTILOS_MARCACION = """
     /* Aula en naranja y asiento en azul fuerte, ambos con texto blanco */
     QFrame#tileAula    { background: #EA580C; border: none; border-radius: 14px; }
     QFrame#tileAsiento { background: #1E54B7; border: none; border-radius: 14px; }
+    QFrame#tilePiso    { background: #0F766E; border: none; border-radius: 14px; }
+    QFrame#tileBloque  { background: #7C3AED; border: none; border-radius: 14px; }
+    QFrame#tileDireccion { background: #475569; border: none; border-radius: 14px; }
     QLabel#tileEtiqueta      { color: #64748B; }
     QLabel#tileEtiquetaClaro { color: rgba(255, 255, 255, 0.85); }
     QLabel#tileValor         { color: #0F172A; font-size: 26px; font-weight: 800; }
     QLabel#tileValorAula     { color: #FFFFFF; font-size: 34px; font-weight: 800; }
     QLabel#tileValorAsiento  { color: #FFFFFF; font-size: 52px; font-weight: 800; }
+    QLabel#tileValorPiso     { color: #FFFFFF; font-size: 26px; font-weight: 800; }
+    QLabel#tileValorBloque   { color: #FFFFFF; font-size: 26px; font-weight: 800; }
+    QLabel#tileValorDireccion { color: #FFFFFF; font-size: 16px; font-weight: 800; }
 
     /* Bloque del postulante y dirección del bloque */
     QFrame#tileUbicacion {
         background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 14px;
     }
-    QLabel#tileValorBloque  { color: #0F2C59; font-size: 24px; font-weight: 800; }
     QLabel#tileDireccion    { color: #475569; font-size: 15px; font-weight: 600; }
 
     QFrame#motivo {
@@ -654,7 +663,14 @@ class MarcacionMixin:
         self._restablecer_identificacion(max_edad_s=5)
         self.mostrar_resultado(False, "NO IDENTIFICADO", mensaje, "", tono="aviso")
         if getattr(self, "_estacion_activa", False):
-            QTimer.singleShot(2000, self.identificar_huella)
+            QTimer.singleShot(1200, self.identificar_huella)
+
+    def _identificado_provisional(self, candidato):
+        nombre = candidato.get("nombre_completo") or "Postulante"
+        self.mostrar_resultado(
+            True, "IDENTIFICADO", f"{nombre} · registrando ingreso…", "",
+            tono="exito",
+        )
 
     def _identificacion_lista(self, data, candidato):
         """Muestra a quién pertenece la huella y el resultado del ingreso."""
@@ -936,7 +952,8 @@ class MarcacionMixin:
     def _crear_tile(self, etiqueta, variante="tile", destacado=False, centrado=False):
         """Casilla de dato.
 
-        ``variante``: tile, tileAula o tileAsiento (tarjeta de huella).
+        ``variante``: tile, tileAula, tileAsiento, tilePiso, tileBloque o
+        tileDireccion (tarjeta de huella).
         ``destacado=True`` conserva el aspecto original que usa la pestaña
         de reconocimiento facial (``_crear_ficha``), que comparte este método.
         """
@@ -1063,59 +1080,36 @@ class MarcacionMixin:
         col_datos.addWidget(self.lbl_res_materia)
 
         self.bloque_tiles = QWidget()
-        tiles = QHBoxLayout(self.bloque_tiles)
-        tiles.setContentsMargins(0, 0, 0, 0)
-        tiles.setSpacing(14)
+        grid_datos = QGridLayout(self.bloque_tiles)
+        grid_datos.setContentsMargins(0, 0, 0, 0)
+        grid_datos.setHorizontalSpacing(14)
+        grid_datos.setVerticalSpacing(8)
+        tile_bloque, self.lbl_res_bloque = self._crear_tile("BLOQUE", "tileBloque")
+        tile_piso, self.lbl_res_piso = self._crear_tile("PISO", "tilePiso")
         tile_aula, self.lbl_res_aula = self._crear_tile("AULA", "tileAula")
         tile_asiento, self.lbl_res_asiento = self._crear_tile("ASIENTO", "tileAsiento")
         tile_hora, self.lbl_res_hora = self._crear_tile("INGRESO", centrado=True)
-        tiles.addWidget(tile_aula, 1)
-        tiles.addWidget(tile_asiento, 1)
-        tiles.addWidget(tile_hora, 1)
-        col_datos.addWidget(self.bloque_tiles)
 
-        self.bloque_ubicacion = QFrame()
-        self.bloque_ubicacion.setObjectName("tileUbicacion")
-        fila_ubicacion = QHBoxLayout(self.bloque_ubicacion)
-        fila_ubicacion.setContentsMargins(18, 9, 18, 9)
-        fila_ubicacion.setSpacing(24)
-
-        col_piso = QVBoxLayout()
-        col_piso.setSpacing(1)
-        etiqueta_piso = QLabel("PISO")
-        etiqueta_piso.setObjectName("tileEtiqueta")
-        etiqueta_piso.setFont(_fuente_etiqueta(10, 1.5))
-        self.lbl_res_piso = QLabel("--")
-        self.lbl_res_piso.setObjectName("tileValorBloque")
-        col_piso.addWidget(etiqueta_piso)
-        col_piso.addWidget(self.lbl_res_piso)
-        fila_ubicacion.addLayout(col_piso, 1)
-
-        col_bloque = QVBoxLayout()
-        col_bloque.setSpacing(1)
-        etiqueta_bloque = QLabel("BLOQUE")
-        etiqueta_bloque.setObjectName("tileEtiqueta")
-        etiqueta_bloque.setFont(_fuente_etiqueta(10, 1.5))
-        self.lbl_res_bloque = QLabel("--")
-        self.lbl_res_bloque.setObjectName("tileValorBloque")
-        col_bloque.addWidget(etiqueta_bloque)
-        col_bloque.addWidget(self.lbl_res_bloque)
-        fila_ubicacion.addLayout(col_bloque, 1)
-
-        col_direccion = QVBoxLayout()
-        col_direccion.setSpacing(1)
-        etiqueta_direccion = QLabel("DIRECCIÓN DEL BLOQUE")
-        etiqueta_direccion.setObjectName("tileEtiqueta")
-        etiqueta_direccion.setFont(_fuente_etiqueta(10, 1.5))
-        self.lbl_res_direccion = QLabel("--")
-        self.lbl_res_direccion.setObjectName("tileDireccion")
+        self.bloque_ubicacion = QWidget()
+        lay_ubicacion = QVBoxLayout(self.bloque_ubicacion)
+        lay_ubicacion.setContentsMargins(0, 0, 0, 0)
+        lay_ubicacion.setSpacing(0)
+        tile_direccion, self.lbl_res_direccion = self._crear_tile(
+            "DIRECCIÓN DEL BLOQUE", "tileDireccion"
+        )
         self.lbl_res_direccion.setWordWrap(True)
-        col_direccion.addWidget(etiqueta_direccion)
-        col_direccion.addWidget(self.lbl_res_direccion)
-        fila_ubicacion.addLayout(col_direccion, 2)
+        lay_ubicacion.addWidget(tile_direccion)
 
+        grid_datos.addWidget(tile_bloque, 0, 0)
+        grid_datos.addWidget(tile_piso, 0, 1)
+        grid_datos.addWidget(tile_aula, 1, 0)
+        grid_datos.addWidget(tile_asiento, 1, 1)
+        grid_datos.addWidget(self.bloque_ubicacion, 2, 0, 1, 2)
+        grid_datos.addWidget(tile_hora, 3, 0, 1, 2)
+        grid_datos.setColumnStretch(0, 1)
+        grid_datos.setColumnStretch(1, 1)
         self.bloque_ubicacion.setVisible(False)
-        col_datos.addWidget(self.bloque_ubicacion)
+        col_datos.addWidget(self.bloque_tiles)
 
         self.bloque_motivo = QFrame()
         self.bloque_motivo.setObjectName("motivo")
