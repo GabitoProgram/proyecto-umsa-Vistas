@@ -11,7 +11,7 @@ class _SpinNumeroPiso(QSpinBox):
     def __init__(self, ocupados, parent=None):
         super().__init__(parent)
         self._ocupados = set(ocupados)
-        self.setRange(0, 100)
+        self.setRange(-2, 100)
 
     def _libre(self, inicio, direccion=1):
         minimo, maximo = self.minimum(), self.maximum()
@@ -81,7 +81,14 @@ class DialogPiso(QDialog):
                 continue
 
         self.spin_numero = _SpinNumeroPiso(ocupados)
-        numero_actual = int(self.piso.get("numero", 1) or 1)
+        try:
+            numero_actual = (
+                int(self.piso.get("numero"))
+                if self.piso.get("numero") is not None
+                else 1
+            )
+        except (TypeError, ValueError):
+            numero_actual = 1
         self.spin_numero.setValue(self.spin_numero.primer_libre(numero_actual))
         self.spin_numero.setMinimumHeight(36)
 

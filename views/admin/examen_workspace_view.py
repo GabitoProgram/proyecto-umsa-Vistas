@@ -976,19 +976,20 @@ class ExamenWorkspaceView(QWidget):
         bar.addWidget(self.lbl_contador)
         l.addLayout(bar)
 
-        self.tabla_postulantes = QTableWidget(0, 8)
+        self.tabla_postulantes = QTableWidget(0, 10)
         self._preparar_tabla(self.tabla_postulantes)
         self.tabla_postulantes.setHorizontalHeaderLabels([
-            "C.I.", "Postulante", "Inscripción", "Aula", "Asiento", "Huellas", "Rostro", "Acción"
+            "C.I.", "Postulante", "Inscripción", "Bloque", "Piso", "Aula",
+            "Asiento", "Huellas", "Rostro", "Acción"
         ])
         header = self.tabla_postulantes.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.Stretch)
-        for col in (0, 2, 4, 5, 6):
+        header.setSectionResizeMode(5, QHeaderView.Stretch)
+        for col in (0, 2, 3, 4, 6, 7, 8):
             header.setSectionResizeMode(col, QHeaderView.ResizeToContents)
         # Ancho fijo amplio para la columna Acción así jamás recorta el botón
-        header.setSectionResizeMode(7, QHeaderView.Fixed)
-        self.tabla_postulantes.setColumnWidth(7, 190)
+        header.setSectionResizeMode(9, QHeaderView.Fixed)
+        self.tabla_postulantes.setColumnWidth(9, 190)
         self.tabla_postulantes.setMinimumHeight(360)
         l.addWidget(self._en_panel(self.tabla_postulantes), stretch=1)
         return w
@@ -1121,16 +1122,10 @@ class ExamenWorkspaceView(QWidget):
                     postulante = dict(postulante)
                     postulante["id_asignacion"] = id_asignacion
             huellas = [h for h in postulante.get("huellas", []) if h.get("habilitada")]
-            if postulante.get("nombre_aula"):
-                aula = " · ".join(
-                    parte for parte in (
-                        postulante.get("nombre_bloque"),
-                        postulante.get("nombre_piso"),
-                        postulante.get("nombre_aula"),
-                    ) if parte
-                )
-            else:
-                aula = "sin asignar"
+            asignado = bool(postulante.get("nombre_aula"))
+            bloque = postulante.get("nombre_bloque") or "—"
+            piso = postulante.get("nombre_piso") or "—"
+            aula = postulante.get("nombre_aula") or "sin asignar"
             asiento = postulante.get("numero_asiento")
             estado = str(postulante.get("estado_inscripcion") or "")
 
@@ -1138,6 +1133,8 @@ class ExamenWorkspaceView(QWidget):
                 postulante.get("ci"),
                 postulante.get("nombre_completo"),
                 estado,
+                bloque,
+                piso,
                 aula,
                 f"#{asiento}" if asiento else "—",
                 ", ".join(str(h.get("tipo_dedo")) for h in huellas) or "ninguna",
@@ -1146,7 +1143,7 @@ class ExamenWorkspaceView(QWidget):
             for columna, valor in enumerate(valores):
                 item = QTableWidgetItem(str(valor))
                 item.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
-                if columna in (0, 2, 4, 5, 6):
+                if columna in (0, 2, 4, 6, 7, 8):
                     item.setTextAlignment(Qt.AlignCenter)
                 if columna == 1:
                     fuente = item.font()
@@ -1157,11 +1154,11 @@ class ExamenWorkspaceView(QWidget):
                         item.setForeground(verde)
                     elif estado.upper() in ("RETIRADO", "ANULADO"):
                         item.setForeground(rojo)
-                if columna == 3:
-                    item.setForeground(verde if postulante.get("nombre_aula") else gris)
-                if columna == 5 and not huellas:
+                if columna in (3, 4, 5):
+                    item.setForeground(verde if asignado else gris)
+                if columna == 7 and not huellas:
                     item.setForeground(gris)
-                if columna == 6:
+                if columna == 8:
                     item.setForeground(verde if postulante.get("rostro_habilitado") else gris)
                 self.tabla_postulantes.setItem(fila, columna, item)
 
@@ -1187,7 +1184,7 @@ class ExamenWorkspaceView(QWidget):
                 lambda _checked=False, p=postulante: self.editar_asignacion_postulante(p)
             )
             lay_celda.addWidget(boton, 0, Qt.AlignVCenter)
-            self.tabla_postulantes.setCellWidget(fila, 7, celda)
+            self.tabla_postulantes.setCellWidget(fila, 9, celda)
 
     def editar_asignacion_postulante(self, postulante):
         id_asignacion = postulante.get("id_asignacion")
